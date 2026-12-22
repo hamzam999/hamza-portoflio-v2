@@ -2,6 +2,8 @@
 
 Do these once. Nothing here deploys automatically. Replace the placeholders in CAPITALS.
 
+Hosting on your own EC2 server with Nginx instead of Vercel: follow `ab-nginx/README.md` for steps 1 to 3 and 5 to 6. Step 4 (GA4 and GTM) stays the same. The variant A tracking (step 7) is in `hamza-modern-portfolio` PR 7.
+
 Terms: **A** = the classic site (repo `hamza-modern-portfolio`, branch `master`). **B** = the redesign (repo `hamza-portoflio-v2`, branch `master`). **Router** = the small project in `ab-router/` (it lives in both repos; deploy it from the v2 repo).
 
 ## 0. Before you start
