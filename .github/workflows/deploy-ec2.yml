@@ -1,0 +1,71 @@
+# Builds this site and deploys it to the EC2 server as variant b of the portfolio A/B test.
+# Nginx on the server (see hamza-portoflio-v2/ab-nginx/README.md) serves /var/www/portfolio/b/current.
+# Runs only when the repository variable EC2_DEPLOY is "true", so merging this file deploys nothing by itself.
+# Repository variables: EC2_DEPLOY, EC2_HOST, EC2_USER, VITE_GTM_ID, VITE_CLARITY_ID.
+# Repository secrets: EC2_SSH_KEY (private key of the deploy user), EC2_KNOWN_HOSTS (output of `ssh-keyscan -t ed25519 <host>`).
+name: Deploy to EC2 (variant b)
+
+on:
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-ec2
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: ${{ vars.EC2_DEPLOY == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      VARIANT: b
+      RELEASE: ${{ github.sha }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+
+      - name: Build (A/B router build)
+        run: npm run build
+        env:
+          VITE_AB_SWITCH: '1'
+          VITE_GTM_ID: ${{ vars.VITE_GTM_ID }}
+          VITE_CLARITY_ID: ${{ vars.VITE_CLARITY_ID }}
+
+      - name: SSH setup
+        env:
+          SSH_KEY: ${{ secrets.EC2_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.EC2_KNOWN_HOSTS }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/id_deploy
+          chmod 600 ~/.ssh/id_deploy
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+
+      - name: Upload release
+        env:
+          TARGET: ${{ vars.EC2_USER }}@${{ vars.EC2_HOST }}
+        run: |
+          base=/var/www/portfolio/$VARIANT
+          ssh -i ~/.ssh/id_deploy "$TARGET" "mkdir -p $base/releases/$RELEASE"
+          rsync -az --delete -e "ssh -i ~/.ssh/id_deploy" dist/ "$TARGET:$base/releases/$RELEASE/"
+
+      - name: Switch to the new release (atomic) and keep the last 5
+        env:
+          TARGET: ${{ vars.EC2_USER }}@${{ vars.EC2_HOST }}
+        run: |
+          base=/var/www/portfolio/$VARIANT
+          ssh -i ~/.ssh/id_deploy "$TARGET" "set -e; cd $base; ln -sfn releases/$RELEASE current.tmp; mv -Tf current.tmp current; ls -1dt releases/* | tail -n +6 | xargs -r rm -rf"
+
+      - name: Check the release on the server
+        env:
+          TARGET: ${{ vars.EC2_USER }}@${{ vars.EC2_HOST }}
+        run: |
+          ssh -i ~/.ssh/id_deploy "$TARGET" "test -s /var/www/portfolio/$VARIANT/current/index.html && test -s /var/www/portfolio/$VARIANT/current/404.html && readlink /var/www/portfolio/$VARIANT/current"
